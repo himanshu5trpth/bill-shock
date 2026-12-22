@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "bill-shock-marketplace",
+  "owner": {
+    "name": "Himanshu Tripathi"
+  },
+  "metadata": {
+    "description": "Bill Shock (billbomb): static pre-deploy cloud cost coroner for code, SQL, Terraform, Serverless, SAM, and CI workflows.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "bill-shock",
+      "source": "./",
+      "description": "Catch N+1 queries, infinite cloud trigger loops, unbounded LLM calls, and missing CI caps offline with Python stdlib only."
+    }
+  ]
+}

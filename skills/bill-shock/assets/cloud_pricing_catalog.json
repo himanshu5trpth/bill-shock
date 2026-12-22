@@ -1,0 +1,54 @@
+{
+  "catalog_version": "2026-04-list-approx",
+  "currency": "USD",
+  "notes": [
+    "Approximate public on-demand list prices used strictly for worst-case blast-radius ordering.",
+    "Replace values with your negotiated cloud commitment or Enterprise Discount Program (EDP) rates.",
+    "No network lookups are performed at runtime."
+  ],
+  "unit_costs": {
+    "lambda_invocation": 0.0000002,
+    "lambda_gb_sec": 0.0000166667,
+    "cloud_run_vcpu_sec": 0.000024,
+    "s3_put": 0.000005,
+    "s3_get": 0.0000004,
+    "bq_tb_scanned": 6.25,
+    "db_query": 0.000015,
+    "http_call": 0.000002,
+    "llm_input_per_1k_tokens": 0.0025,
+    "llm_output_per_1k_tokens": 0.01,
+    "gha_minute": 0.008,
+    "nat_gb": 0.045,
+    "cloudwatch_gb": 0.5
+  },
+  "unit_sources": {
+    "lambda_invocation": "AWS Lambda us-east-1 on-demand ($0.20 per 1M requests)",
+    "lambda_gb_sec": "AWS Lambda x86 GB-second tier 1",
+    "cloud_run_vcpu_sec": "GCP Cloud Run request-based CPU approximation",
+    "s3_put": "AWS S3 Standard PUT/COPY/POST/LIST ($0.005 per 1,000 requests)",
+    "s3_get": "AWS S3 Standard GET/SELECT ($0.0004 per 1,000 requests)",
+    "bq_tb_scanned": "Google BigQuery on-demand analysis ($6.25 per TiB)",
+    "db_query": "Conservative RDS CPU + IOPS amortized per-query estimate",
+    "http_call": "Conservative third-party API / egress per-call estimate",
+    "llm_input_per_1k_tokens": "Flagship frontier model input list approximation ($2.50 / 1M tokens)",
+    "llm_output_per_1k_tokens": "Flagship frontier model output list approximation ($10.00 / 1M tokens)",
+    "gha_minute": "GitHub Actions Linux 2-core runner ($0.008 / minute)",
+    "nat_gb": "AWS NAT Gateway data processing ($0.045 / GB)",
+    "cloudwatch_gb": "AWS CloudWatch Logs ingestion approximation ($0.50 / GB)"
+  },
+  "defaults": {
+    "avg_lambda_gb_sec": 0.5,
+    "avg_cloud_run_vcpu_sec": 1.0,
+    "avg_llm_input_tokens": 1200,
+    "avg_llm_output_tokens": 600,
+    "unbounded_llm_output_tokens": 4096,
+    "avg_bq_gb_per_scan": 250.0,
+    "trigger_cycle_multiplier": 100,
+    "retry_loop_multiplier": 50,
+    "monthly_nat_gb": 500.0,
+    "monthly_cloudwatch_gb": 120.0,
+    "monthly_stuck_ci_runs": 12,
+    "ci_stuck_minutes": 360,
+    "ci_push_loop_runs": 500
+  }
+}

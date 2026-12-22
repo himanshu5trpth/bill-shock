@@ -1,0 +1,169 @@
+$ billbomb examples/runaway-saas --traffic-rpm 100 --rows 200 --fail-on detonation
+========================================================================
+BILL SHOCK // INVOICE AUTOPSY RECEIPT
+alias: billbomb | zero network calls | pure stdlib paranoia
+========================================================================
+Targets       : .\examples\runaway-saas
+Files scanned : 5 (skipped: 5)
+Traffic model : 100 rpm | 200 rows/req | 4,320,000 req/mo
+Findings      : 4 DETONATION | 10 HIGH BURN | 4 LEAK
+Est. blast    : $830,615.73 / month (worst-case model)
+Receipt hash  : 105f681f6ca50430...
+------------------------------------------------------------------------
+VERDICT: Your cloud provider just drafted a thank-you card. Do not ship this.
+------------------------------------------------------------------------
+TRIGGER GRAPH CYCLES:
+  [OPEN LOOP] aws_lambda_function.thumbnailer -> aws_s3_bucket.uploads -> aws_lambda_function.thumbnailer -- Trigger source and write target form a closed cycle without disjoint prefix/suffix filters.
+  [OPEN LOOP] branch:push -> workflow:deploy -> branch:push -- Trigger source and write target form a closed cycle without disjoint prefix/suffix filters.
+
+[1] DETONATION BS-PY-003   $777,600.00/mo  LLM API call inside a loop
+    Where : api.py:28
+    Proof : reply = client.chat.completions.create(
+    Burn  : Each iteration fires client.chat.completions.create() at per-token cloud pricing. A 500-row batch turns one endpoint hit into 500 paid model completions.
+    Note  : Every loop iteration tips the GPU landlord.
+    Fix   : Batch items into one prompt or cached job with a hard concurrency cap and max_tokens.
+
+[2] DETONATION BS-IAC-001      $116.93/mo  Recursive cloud event-trigger cycle
+    Where : main.tf:4
+    Proof : aws_lambda_function.thumbnailer -> aws_s3_bucket.uploads -> aws_lambda_function.thumbnailer
+    Burn  : Events bounce endlessly around aws_lambda_function.thumbnailer -> aws_s3_bucket.uploads -> aws_lambda_function.thumbnailer. Each object write or state update invokes the next run until quotas or budgets collapse.
+    Note  : Congratulations, you invented a perpetual motion machine billed by the millisecond.
+    Fix   : Add non-overlapping filter_prefix / filter_suffix rules, write outputs to a separate bucket, or drop an explicit idempotency/origin metadata check.
+
+[3] DETONATION BS-IAC-002       $20.00/mo  GitHub Actions job 'format-and-push' pushes commits on push trigger without loop guard
+    Where : .github/workflows/deploy.yml:9
+    Proof : on: push -> job 'format-and-push' executes git push
+    Burn  : Auto-committing back to a watched branch with no [skip ci], paths-ignore, or actor check can re-trigger this workflow repeatedly.
+    Note  : CI pushing to its own trigger branch is basically a snake eating its YAML.
+    Fix   : Add [skip ci] to commit messages, guard with paths-ignore, or check github.actor != 'github-actions[bot]'.
+
+[4] DETONATION BS-PY-004         $4.32/mo  Unbounded while True retry loop around external call
+    Where : api.py:38
+    Proof : while True: -> calls httpx.post()
+    Burn  : One flaky upstream 500 turns this loop into a permanent wallet shredder. Missing: max_retries / break counter, exponential backoff sleep.
+    Note  : Your retry loop treats rate-limit 429s like a dare.
+    Fix   : Cap attempts with MAX_RETRIES and add capped exponential backoff with jitter.
+
+[5] HIGH BURN  BS-PY-005    $20,286.72/mo  Unbounded LLM token budget
+    Where : api.py:28
+    Proof : reply = client.chat.completions.create(
+    Burn  : Model call has missing max_tokens / max_output_tokens, prompt references unbounded .read() input. One oversized upload or rambling answer burns a full context window on every run.
+    Note  : No max_tokens? Brave of you to hand a novelist your credit card.
+    Fix   : Truncate input text before sending and pass an explicit max_tokens cap.
+
+[6] HIGH BURN  BS-PY-001    $12,960.00/mo  N+1 database or ORM query inside loop
+    Where : api.py:17
+    Proof : items = session.execute(select("items").where(owner_id == owner_id)).all()
+    Burn  : session.execute.all() runs once per loop iteration instead of fetching rows in a single batch. Latency and RDS/DB query charges scale linearly with result size.
+    Note  : Your ORM just rediscovered the telegraph, one row per beep.
+    Fix   : Eager-load relations (select_related / prefetch_related / joinedload) or batch with WHERE id IN (...).
+
+[7] HIGH BURN  BS-JS-001    $12,960.00/mo  N+1 Prisma/ORM query inside loop or map callback
+    Where : jobs.ts:10
+    Proof : const account = await prisma.account.findUnique({ where: { id } });
+    Burn  : prisma.account.findUnique runs per item inside a loop or Promise.all().map(). One request multiplies DB connections and query spend by array length.
+    Note  : Promise.all over findUnique is just an N+1 bug wearing sneakers.
+    Fix   : Replace per-item lookups with one `findMany({ where: { id: { in: ids } } })` or `include`.
+
+[8] HIGH BURN  BS-PY-002     $1,728.00/mo  External HTTP call inside loop
+    Where : api.py:18
+    Proof : resp = httpx.get(f"https://billing.internal/v1/status/{owner_id}")
+    Burn  : httpx.get() executes sequentially inside a loop with no batching or cache. Per-request API fees, S3 GET charges, and egress add up fast.
+    Note  : S3 GET requests are cheap until a for-loop discovers enthusiasm.
+    Fix   : Use batch APIs, local/Redis caching, or bounded concurrency with a semaphore.
+
+[9] HIGH BURN  BS-PY-002     $1,728.00/mo  External HTTP call inside loop
+    Where : api.py:39
+    Proof : resp = httpx.post(url, json={"event": "ping"})
+    Burn  : httpx.post() executes sequentially inside a loop with no batching or cache. Per-request API fees, S3 GET charges, and egress add up fast.
+    Note  : S3 GET requests are cheap until a for-loop discovers enthusiasm.
+    Fix   : Use batch APIs, local/Redis caching, or bounded concurrency with a semaphore.
+
+[10] HIGH BURN  BS-JS-002     $1,728.00/mo  External HTTP call inside loop or map callback
+    Where : jobs.ts:11
+    Proof : const fx = await axios.get(`https://fx.internal/rate?order=${id}`);
+    Burn  : Each item triggers an external fetch/axios request with no batching or rate cap. External API bills and egress multiply linearly.
+    Note  : Congratulations, your .map() is now a homemade load generator.
+    Fix   : Batch IDs into one bulk endpoint or add caching and a bounded concurrency queue.
+
+[11] HIGH BURN  BS-SQL-001    $1,098.63/mo  Unbounded SQL scan missing LIMIT and partition filter
+    Where : analytics.sql:2
+    Proof : SELECT * FROM `prod_analytics.raw_events`
+    Burn  : Columnar warehouses (BigQuery, Snowflake) bill per terabyte scanned or warehouse runtime. Without a partition predicate or LIMIT, every run sweeps the whole history table.
+    Note  : BigQuery charges by the byte, and you just ordered the all-you-can-scan buffet.
+    Fix   : Project only required columns, filter on the partition column, and add LIMIT for previews.
+
+[12] HIGH BURN  BS-IAC-004       $34.56/mo  GitHub Actions job 'format-and-push' missing CI safety cap
+    Where : .github/workflows/deploy.yml:9
+    Proof : job 'format-and-push' missing timeout-minutes (defaults to 360 min), concurrency with cancel-in-progress: true
+    Burn  : One hung step burns 6 hours of runner minutes before GitHub kills it, and rapid pushes stack duplicate builds in parallel.
+    Note  : No timeout-minutes? Your CI runner just booked a six-hour spa day.
+    Fix   : Add timeout-minutes and a concurrency group with cancel-in-progress: true.
+
+[13] HIGH BURN  BS-IAC-003        $5.18/mo  Cloud Run service missing max_instance_count cap
+    Where : main.tf:24
+    Proof : resource "google_cloud_run_v2_service" "web"
+    Burn  : Cloud Run defaults allow up to 100 instances per revision (or higher if requested). A runaway retry loop or bot wave scales CPU and memory billing automatically.
+    Note  : Autoscaling loves your bank account the way fire loves dry leaves.
+    Fix   : Add scaling { max_instance_count = N } inside the template block.
+
+[14] HIGH BURN  BS-IAC-003        $3.69/mo  AWS Lambda missing reserved_concurrent_executions
+    Where : main.tf:4
+    Proof : resource "aws_lambda_function" "thumbnailer"
+    Burn  : Without reserved_concurrent_executions, one traffic spike or event loop can consume your entire account concurrency pool (default 1,000+ parallel invocations).
+    Note  : Unlimited Lambda concurrency is how a typo rents a supercomputer.
+    Fix   : Set an explicit reserved_concurrent_executions ceiling matching downstream capacity.
+
+[15] LEAK       BS-PY-006       $129.60/mo  Unbounded SELECT * query without LIMIT
+    Where : api.py:14
+    Proof : SELECT * FROM audit_events
+    Burn  : SELECT * without LIMIT pulls every column and every row on each call, inflating database I/O, warehouse bytes scanned, and serialization cost.
+    Note  : SELECT * is just asking the database to dump its purse on the table.
+    Fix   : List explicit column names and enforce a LIMIT or partition predicate.
+
+[16] LEAK       BS-JS-003       $129.60/mo  Unbounded findMany() without take or limit
+    Where : jobs.ts:7
+    Proof : const allOrders = await prisma.order.findMany();
+    Burn  : findMany() without `take` loads every matching row into memory and drags your DB I/O bill upward.
+    Note  : findMany() with no take? Hope you enjoy paying RAM rent for 2019 orders.
+    Fix   : Pass `take` and `select` only the fields needed.
+
+[17] LEAK       BS-IAC-006       $60.00/mo  CloudWatch log group retains logs forever
+    Where : main.tf:39
+    Proof : resource "aws_cloudwatch_log_group" "api_logs"
+    Burn  : Omitting retention_in_days stores every debug line indefinitely, compounding storage fees month after month.
+    Note  : Keeping INFO logs since 2021 is digital hoarding with an invoice.
+    Fix   : Set retention_in_days = 14 or 30 and archive compliance logs to S3 Glacier.
+
+[18] LEAK       BS-IAC-005       $22.50/mo  NAT Gateway without S3 VPC gateway endpoint
+    Where : main.tf:34
+    Proof : resource "aws_nat_gateway" "egress"
+    Burn  : Every gigabyte between private subnets and S3 or DynamoDB pays NAT data-processing fees (~$0.045/GB) instead of traversing a free VPC gateway endpoint.
+    Note  : Paying NAT tolls to talk to S3 is tipping yourself for walking down your own hallway.
+    Fix   : Add aws_vpc_endpoint resources for S3 and DynamoDB with service_name ending in .s3 / .dynamodb.
+
+CI Gate (--fail-on detonation): BREACHED
+========================================================================
+[exit code: 1]
+
+$ billbomb examples/runaway-saas/fixed --fail-on leak
+========================================================================
+BILL SHOCK // INVOICE AUTOPSY RECEIPT
+alias: billbomb | zero network calls | pure stdlib paranoia
+========================================================================
+Targets       : .\examples\runaway-saas\fixed
+Files scanned : 5 (skipped: 0)
+Traffic model : 100 rpm | 200 rows/req | 4,320,000 req/mo
+Findings      : 0 DETONATION | 0 HIGH BURN | 0 LEAK
+Est. blast    : $0.00 / month (worst-case model)
+Receipt hash  : 4f3d018300c44c9c...
+------------------------------------------------------------------------
+VERDICT: Clean receipt. Your cloud bill stays boring, which is the highest compliment.
+------------------------------------------------------------------------
+TRIGGER GRAPH CYCLES:
+  [GUARDED] aws_lambda_function.thumbnailer -> aws_s3_bucket.uploads -> aws_lambda_function.thumbnailer -- Disjoint prefix/suffix guard breaks self-retriggering.
+
+No runaway cost bugs found. Treat yourself to one quiet weekend.
+CI Gate (--fail-on leak): PASSED
+========================================================================
+[exit code: 0]

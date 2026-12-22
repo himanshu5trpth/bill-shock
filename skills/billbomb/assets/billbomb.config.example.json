@@ -1,0 +1,15 @@
+{
+  "paths": ["."],
+  "traffic_rpm": 120,
+  "rows": 250,
+  "format": "text",
+  "fail_on": "detonation",
+  "pricing_catalog": "cloud_pricing_catalog.json",
+  "ignore_rules": [],
+  "exclude": [
+    "*.min.js",
+    "migrations/*",
+    "fixtures/*",
+    "examples/runaway-saas/fixed/*"
+  ]
+}

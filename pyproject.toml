@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bill-shock"
+version = "0.1.0"
+description = "Pre-deploy cloud cost coroner (billbomb) catching N+1 loops, recursive trigger cycles, unbounded LLM budgets, and missing CI caps."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Himanshu Tripathi" }]
+keywords = ["finops", "cloud-cost", "static-analysis", "n-plus-one", "serverless", "terraform", "sarif"]
+dependencies = []
+
+[project.scripts]
+billbomb = "billbomb:main"
+
+[project.urls]
+Homepage = "https://github.com/himanshu5trpth/bill-shock"
+Repository = "https://github.com/himanshu5trpth/bill-shock"
+Issues = "https://github.com/himanshu5trpth/bill-shock/issues"
+
+[tool.setuptools]
+package-dir = { "" = "bill-shock/scripts" }
+py-modules = ["billbomb"]
+packages = ["engine"]

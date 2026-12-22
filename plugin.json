@@ -1,0 +1,18 @@
+{
+  "name": "bill-shock",
+  "displayName": "Bill Shock",
+  "version": "0.1.0",
+  "description": "Pre-deploy cloud cost coroner that finds N+1 database/HTTP/LLM loops, recursive S3/Lambda/CI trigger cycles, unbounded retries, missing concurrency caps, and full-table warehouse scans before your invoice arrives.",
+  "author": {
+    "name": "Himanshu Tripathi"
+  },
+  "homepage": "https://github.com/himanshu5trpth/bill-shock",
+  "repository": "https://github.com/himanshu5trpth/bill-shock",
+  "license": "MIT",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Run billbomb on this repo with --suggest-fixes and explain the biggest runaway cloud bill risks.",
+    "Scan our Terraform and GitHub Actions workflows for recursive trigger cycles and missing concurrency or timeout caps.",
+    "Audit our Python and TypeScript handlers for N+1 queries, unbounded LLM calls, and export an offline HTML Invoice Autopsy Dossier."
+  ]
+}

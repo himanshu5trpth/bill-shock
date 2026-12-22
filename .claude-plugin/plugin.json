@@ -1,0 +1,22 @@
+{
+  "name": "bill-shock",
+  "version": "0.1.0",
+  "description": "Pre-deploy cloud cost coroner for N+1 loops, recursive S3/Lambda/CI trigger cycles, unbounded LLM token calls, and missing concurrency caps.",
+  "author": {
+    "name": "Himanshu Tripathi"
+  },
+  "repository": "https://github.com/himanshu5trpth/bill-shock",
+  "license": "MIT",
+  "keywords": [
+    "finops",
+    "cloud-cost",
+    "static-analysis",
+    "n-plus-one",
+    "serverless",
+    "terraform",
+    "github-actions",
+    "llm-cost",
+    "sarif",
+    "billbomb"
+  ]
+}

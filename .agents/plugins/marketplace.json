@@ -1,0 +1,13 @@
+{
+  "name": "bill-shock-marketplace",
+  "owner": {
+    "name": "Himanshu Tripathi"
+  },
+  "plugins": [
+    {
+      "name": "bill-shock",
+      "source": "./",
+      "description": "Pre-deploy cloud cost coroner (billbomb) catching N+1 loops, recursive trigger cycles, unbounded LLM budgets, and missing CI/serverless caps."
+    }
+  ]
+}

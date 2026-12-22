@@ -1,0 +1,17 @@
+name: Auto-Format and Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  format-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Format and push back
+        run: |
+          npm run format
+          git commit -am "style: auto-format"
+          git push origin main
