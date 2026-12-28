@@ -177,6 +177,131 @@ class TestIaCAndCycles(unittest.TestCase):
         self.assertEqual(findings, [])
 
 
+class TestContainerCostChecks(unittest.TestCase):
+    def scan(self, filename: str, content: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / filename
+            path.write_text(content, encoding="utf-8")
+            return billbomb.run_scan([str(path)], fail_on="leak")
+
+    def test_missing_hpa_max_with_source_line(self):
+        receipt = self.scan("hpa.yaml", """apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+spec:
+  minReplicas: 2
+""")
+        finding, = receipt.findings
+        self.assertEqual((finding.rule_id, finding.line), ("BS-IAC-003", 2))
+        self.assertIn("maxReplicas: 20", finding.fix_snippet)
+        self.assertIn("Not priced", finding.formula)
+        self.assertTrue(receipt.threshold_breached)
+
+    def test_hpa_multiple_documents_and_bounded_ratio(self):
+        receipt = self.scan("autoscaling.yml", """apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  minReplicas: 3
+  maxReplicas: 30
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  minReplicas: 3
+  maxReplicas: 31
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  maxReplicas: 10
+""")
+        finding, = receipt.findings
+        self.assertEqual((finding.line, finding.evidence),
+                         (11, "spec.maxReplicas=31, minReplicas=3"))
+
+    def test_hpa_suppression_and_unresolved_value(self):
+        receipt = self.scan("autoscaling.yml", """apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  # billbomb: ignore BS-IAC-003
+  maxReplicas: 100
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+spec:
+  maxReplicas: "{{ .Values.maxReplicas }}"
+""")
+        self.assertEqual(receipt.findings, [])
+
+    def test_unrelated_yaml_and_configmap_debug_are_not_flagged(self):
+        self.assertEqual(self.scan("config.yml", "maxReplicas: 100\nLOG_LEVEL: DEBUG\n").findings, [])
+        self.assertEqual(self.scan("configmap.yml", """apiVersion: v1
+kind: ConfigMap
+data:
+  LOG_LEVEL: DEBUG
+""").findings, [])
+
+    def test_pod_environment_indentless_list(self):
+        receipt = self.scan("pod.yaml", """apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+spec:
+  containers:
+  - name: app
+    image: example
+    env:
+    - name: LOG_LEVEL
+      value: DEBUG
+  - name: sidecar
+    env:
+    - name: LOG_LEVEL
+      value: INFO
+""")
+        finding, = receipt.findings
+        self.assertEqual((finding.rule_id, finding.line), ("BS-IAC-006", 10))
+        self.assertIn("container 'app'", finding.title)
+        self.assertIn('"INFO"', finding.fix_snippet)
+
+    def test_kubernetes_deployment_env_and_suppression(self):
+        receipt = self.scan("deployment.yaml", """apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env:
+            # billbomb: ignore BS-IAC-006
+            - name: LOG_LEVEL
+              value: DEBUG
+        - name: worker
+          env:
+            - name: LOG_LEVEL
+              value: debug
+""")
+        finding, = receipt.findings
+        self.assertEqual(finding.line, 14)
+        self.assertIn("worker", finding.title)
+
+    def test_dockerfile_debug_multiple_env_forms(self):
+        for setting in ('ENV LOG_LEVEL=DEBUG OTHER=1', 'ENV LOG_LEVEL "DEBUG"', 'ENV OTHER=1 LOG_LEVEL=debug'):
+            with self.subTest(setting=setting):
+                finding, = self.scan("Dockerfile", f"FROM python:3.12\n{setting}\n").findings
+                self.assertEqual((finding.rule_id, finding.line), ("BS-IAC-006", 2))
+                self.assertEqual(finding.fix_snippet, "ENV LOG_LEVEL=INFO")
+
+    def test_dockerfile_override_and_builder_stage_are_clean(self):
+        receipt = self.scan("Dockerfile.production", """FROM python:3.12 AS builder
+ENV LOG_LEVEL=DEBUG
+FROM python:3.12
+ENV LOG_LEVEL=DEBUG
+ENV LOG_LEVEL=INFO
+""")
+        self.assertEqual(receipt.findings, [])
+
+
 class TestBlastAndExamples(unittest.TestCase):
     def test_defective_example_hits_all_major_rules(self) -> None:
         receipt = billbomb.run_scan(
