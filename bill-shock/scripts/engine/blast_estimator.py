@@ -139,7 +139,9 @@ def estimate_blast_radius(
             est = mins * prices["gha_minute"]
             formula = f"{defaults['ci_push_loop_runs']} triggered loops * 5 min * ${prices['gha_minute']:.3f}/min"
         elif f.rule_id == "BS-IAC-003":
-            if f.resource_unit == "cloud_run_vcpu_sec":
+            if f.resource_unit == "kubernetes_replica":
+                formula = "Not priced: depends on replica resources, uptime and cluster pricing."
+            elif f.resource_unit == "cloud_run_vcpu_sec":
                 est = monthly_requests * 0.05 * defaults["avg_cloud_run_vcpu_sec"] * prices["cloud_run_vcpu_sec"]
                 formula = f"5% spike of {monthly_requests:,} req/mo * ${prices['cloud_run_vcpu_sec']:.6f}/vCPU-s"
             else:

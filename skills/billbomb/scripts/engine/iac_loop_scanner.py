@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,10 @@ def parse_yaml_subset(text: str) -> Any:
                 mapping[key] = "\n".join(block_lines)
             elif val:
                 mapping[key] = _parse_yaml_scalar(val)
-            elif idx < len(raw_lines) and raw_lines[idx][0] > cur_indent:
+            elif idx < len(raw_lines) and (
+                raw_lines[idx][0] > cur_indent or
+                (raw_lines[idx][0] == cur_indent and raw_lines[idx][1].startswith("- "))
+            ):
                 nested, idx = parse_block(idx, raw_lines[idx][0])
                 mapping[key] = nested
             else:
@@ -793,6 +797,168 @@ def scan_compose_file(path: Path, rel_path: str) -> tuple[list[CostFinding], lis
     return findings, []
 
 
+def _yaml_documents(lines: list[str]) -> list[tuple[int, list[str]]]:
+    """Keep per-document source offsets when scanning Kubernetes manifest bundles."""
+    documents: list[tuple[int, list[str]]] = []
+    start = 0
+    for index, line in enumerate(lines):
+        if re.fullmatch(r"(?:---|\.\.\.)(?:\s+#.*)?\s*", line):
+            documents.append((start, lines[start:index]))
+            start = index + 1
+    documents.append((start, lines[start:]))
+    return documents
+
+
+def _debug_log_finding(rel_path: str, line: int, subject: str, snippet: str) -> CostFinding:
+    return CostFinding(
+        rule_id="BS-IAC-006",
+        severity=Severity.LEAK,
+        category="log_retention",
+        title=f"{subject} defaults to DEBUG logging",
+        file_path=rel_path,
+        line=line,
+        evidence="LOG_LEVEL=DEBUG",
+        why_it_burns="Verbose production logs increase disk use and log ingestion costs; runtime retention is not known from this file.",
+        fix_summary="Default to INFO in production and configure bounded log retention at runtime.",
+        fix_snippet=snippet,
+        resource_unit="cloudwatch_gb",
+        amplification_note="Verbose log ingestion multiplier.",
+    )
+
+
+def scan_kubernetes_file(path: Path, rel_path: str) -> tuple[list[CostFinding], list[TriggerEdge]]:
+    """Inspect supported Kubernetes HPA and Pod specs without requiring a cluster."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    findings: list[CostFinding] = []
+    for offset, doc_lines in _yaml_documents(lines):
+        data = parse_yaml_subset("\n".join(doc_lines))
+        if not isinstance(data, dict):
+            continue
+        kind = data.get("kind")
+        if not isinstance(data.get("apiVersion"), str):
+            continue
+        metadata = data.get("metadata")
+        name = metadata.get("name", "") if isinstance(metadata, dict) else ""
+        subject = f"{kind} '{name}'" if name else str(kind)
+        spec = data.get("spec")
+        if not isinstance(spec, dict):
+            continue
+        if kind == "HorizontalPodAutoscaler":
+            maximum = spec.get("maxReplicas")
+            minimum = spec.get("minReplicas", 1)
+            missing = "maxReplicas" not in spec or maximum is None or maximum == {}
+            # The scale-to-zero case is evaluated against a baseline of one.
+            wide = type(maximum) is int and type(minimum) is int and minimum >= 0 and maximum > 10 * max(1, minimum)
+            if missing or wide:
+                key = "kind" if missing else "maxReplicas"
+                line = offset + next((i for i, value in enumerate(doc_lines, 1)
+                                      if re.match(rf"^\s*{key}\s*:", value)), 1)
+                if not _line_ignored(lines, line, "BS-IAC-003"):
+                    cap = max(1, minimum) * 10 if type(minimum) is int and minimum >= 0 else 10
+                    evidence = "spec.maxReplicas missing" if missing else f"spec.maxReplicas={maximum}, minReplicas={minimum}"
+                    findings.append(CostFinding(
+                        rule_id="BS-IAC-003",
+                        severity=Severity.HIGH_BURN,
+                        category="missing_cap",
+                        title=f"{subject} {'missing maxReplicas' if missing else 'has a wide replica range'}",
+                        file_path=rel_path,
+                        line=line,
+                        evidence=evidence,
+                        why_it_burns="Kubernetes requires maxReplicas; an overly large ceiling lets scaling consume disproportionate compute capacity.",
+                        fix_summary="Set maxReplicas to a ceiling based on your tested workload capacity and budget (example only).",
+                        fix_snippet=f"spec:\n  # Keep existing HPA settings; choose a budgeted capacity.\n  maxReplicas: {cap}",
+                        resource_unit="kubernetes_replica",
+                        amplification_note="Missing or unusually wide horizontal scaling cap.",
+                    ))
+            continue
+        if kind == "CronJob":
+            job = spec.get("jobTemplate")
+            spec = job.get("spec") if isinstance(job, dict) else None
+        if kind in {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "ReplicationController"}:
+            template = spec.get("template") if isinstance(spec, dict) else None
+            spec = template.get("spec") if isinstance(template, dict) else None
+        elif kind != "Pod":
+            continue
+        if not isinstance(spec, dict):
+            continue
+        # Match the parsed env entries in source order; use key lines for suppressions.
+        cursor = 0
+        for section, containers in spec.items():
+            if section not in {"initContainers", "containers", "ephemeralContainers"}:
+                continue
+            if not isinstance(containers, list):
+                continue
+            for container in containers:
+                if not isinstance(container, dict):
+                    continue
+                env = container.get("env")
+                if not isinstance(env, list):
+                    continue
+                for item in env:
+                    if not isinstance(item, dict) or item.get("name") != "LOG_LEVEL":
+                        continue
+                    # Identify the corresponding occurrence even for non-DEBUG entries.
+                    line = next((i for i in range(cursor, len(doc_lines))
+                                 if re.match(r"^\s*(?:-\s*)?name\s*:\s*['\"]?LOG_LEVEL['\"]?\s*(?:#.*)?$", doc_lines[i])), None)
+                    if line is not None:
+                        cursor = line + 1
+                    if str(item.get("value", "")).upper() != "DEBUG" or line is None:
+                        continue
+                    line_no = offset + line + 1
+                    if not _line_ignored(lines, line_no, "BS-IAC-006"):
+                        findings.append(_debug_log_finding(
+                            rel_path, line_no, f"{subject} container '{container.get('name', '')}'",
+                            'env:\n  - name: LOG_LEVEL\n    value: "INFO"',
+                        ))
+    return findings, []
+
+
+def _is_dockerfile(name: str) -> bool:
+    return bool(re.fullmatch(r"(?:dockerfile|containerfile)(?:\.[\w.-]+)?|[\w.-]+\.(?:dockerfile|containerfile)", name))
+
+
+def scan_dockerfile(path: Path, rel_path: str) -> tuple[list[CostFinding], list[TriggerEdge]]:
+    """Check literal LOG_LEVEL defaults in the final Dockerfile build stage."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    level: tuple[str, int] | None = None
+    pending = ""
+    start = 1
+    seen_from = False
+    for index, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not pending:
+            start = index
+        if line.rstrip().endswith("\\"):
+            pending += line.rstrip()[:-1] + " "
+            continue
+        instruction = pending + line.strip()
+        pending = ""
+        match = re.match(r"^\s*(FROM|ENV)\s+(.+)$", instruction, re.IGNORECASE)
+        if not match:
+            continue
+        if match[1].upper() == "FROM":
+            seen_from = True
+            level = None
+            continue
+        if not seen_from:
+            continue
+        try:
+            tokens = shlex.split(match[2])
+        except ValueError:
+            continue
+        if not tokens:
+            continue
+        # Both ENV key=value and the legacy ENV key value syntax.
+        pairs = [token.split("=", 1) for token in tokens if "=" in token] if "=" in tokens[0] else [(tokens[0], " ".join(tokens[1:]))]
+        for name, value in pairs:
+            if name == "LOG_LEVEL":
+                level = value, start
+    if level and level[0].upper() == "DEBUG" and not _line_ignored(lines, level[1], "BS-IAC-006"):
+        return [_debug_log_finding(rel_path, level[1], "Dockerfile final stage", "ENV LOG_LEVEL=INFO")], []
+    return [], []
+
+
 def _edge_pair_guarded(cycle_edges: list[TriggerEdge]) -> bool:
     """Return True if read_prefix/write_prefix or suffixes on the cycle are disjoint."""
     read_prefix = write_prefix = read_suffix = write_suffix = ""
@@ -903,7 +1069,7 @@ def is_iac_file(path: Path) -> bool:
         return True
     if ".github/workflows/" in posix and name.endswith((".yml", ".yaml")):
         return True
-    return False
+    return name.endswith((".yml", ".yaml")) or _is_dockerfile(name)
 
 
 def scan_iac_file(path: Path, rel_path: str) -> tuple[list[CostFinding], list[TriggerEdge]]:
@@ -920,4 +1086,8 @@ def scan_iac_file(path: Path, rel_path: str) -> tuple[list[CostFinding], list[Tr
         return scan_vercel_json(path, rel_path)
     if "compose" in name and name.endswith((".yml", ".yaml")):
         return scan_compose_file(path, rel_path)
+    if name.endswith((".yml", ".yaml")):
+        return scan_kubernetes_file(path, rel_path)
+    if _is_dockerfile(name):
+        return scan_dockerfile(path, rel_path)
     return [], []
